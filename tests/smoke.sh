@@ -33,11 +33,11 @@ skip() {
 
 cleanup() {
     ids=$(docker ps -aq --filter "label=$LABEL" 2>/dev/null)
-    [ -n "$ids" ] && docker rm -f -v $ids >/dev/null 2>&1
+    if [ -n "$ids" ]; then docker rm -f -v $ids >/dev/null 2>&1; fi
     docker network rm "$NET" >/dev/null 2>&1
     vols=$(docker volume ls -q --filter "label=$LABEL" 2>/dev/null)
-    [ -n "$vols" ] && docker volume rm -f $vols >/dev/null 2>&1
-    [ -n "$WORK" ] && rm -rf "$WORK"
+    if [ -n "$vols" ]; then docker volume rm -f $vols >/dev/null 2>&1; fi
+    if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
 }
 
 wait_healthy() {
@@ -76,6 +76,14 @@ client_issuer() {
         sh "$1" "$2"
 }
 
+# issuer_not_squid <proxy_host:port> <host>: succeeds only if an issuer line was
+# obtained AND it is not the squid CA (empty/failed output must not pass).
+issuer_not_squid() {
+    out=$(client_issuer "$1" "$2") || return 1
+    case $out in issuer=*) ;; *) return 1 ;; esac
+    ! printf '%s\n' "$out" | grep -q "CN *= *squid.local"
+}
+
 # fetch_ca <name> <dest_dir>
 fetch_ca() {
     docker cp "$1:/etc/squid-cert/CA.pem" "$(host_path "$2")/CA.pem"
@@ -84,7 +92,7 @@ fetch_ca() {
 # --- tests -----------------------------------------------------------------
 
 t_http_plain()      { [ "$(client_curl -s -o /dev/null -w '%{http_code}' -x http://sq:3128 http://example.com)" = 200 ]; }
-t_https_tunnel()    { ! client_issuer sq:3128 example.com | grep -q "CN *= *squid.local"; }
+t_https_tunnel()    { issuer_not_squid sq:3128 example.com; }
 t_https_bumped()    { client_issuer sq:4128 example.com | grep -q "CN *= *squid.local" &&
                       [ "$(client_curl --cacert /ca/CA.pem -s -o /dev/null -w '%{http_code}' -x http://sq:4128 https://example.com)" = 200 ]; }
 t_runs_as_squid()   { docker exec sq ps -o user,args | grep -E '^squid +\(squid-1\)' >/dev/null; }   # worker is not root
