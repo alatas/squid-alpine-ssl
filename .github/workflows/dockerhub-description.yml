@@ -1,0 +1,31 @@
+name: dockerhub-description
+
+# Copies README.md to the Docker Hub overview page on every release, or by hand
+# (Actions -> dockerhub-description -> Run workflow).
+# Docker Hub only lets a token edit the overview if it has the Read, Write, Delete
+# permission. If DOCKERHUB_TOKEN lacks it this job fails, but releases are unaffected.
+
+on:
+  push:
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: alatas/squid-alpine-ssl
+          short-description: Squid web proxy on Alpine Linux with optional SSL-Bump (HTTPS interception)
+          readme-filepath: ./README.md
+          # Turn relative links (LICENSE, squid_logo.png) into GitHub URLs
+          enable-url-completion: true
