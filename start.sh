@@ -5,6 +5,7 @@ set -eu
 prepare_folders() {
 	echo "Preparing folders..."
 	mkdir -p /etc/squid-cert /var/cache/squid /var/log/squid /var/lib/squid /run/squid
+	rm -f /run/squid/squid.pid
 	chown -R squid:squid /etc/squid-cert /var/cache/squid /var/log/squid /var/lib/squid /run/squid
 }
 
@@ -25,13 +26,27 @@ create_cert() {
 			-out /etc/squid-cert/CA.pem
 	else
 		echo "Certificate found..."
+		# A user-supplied CA may consist of private.pem only; derive the public files.
+		if [ ! -f /etc/squid-cert/CA.der ] || [ ! -f /etc/squid-cert/CA.pem ]; then
+			echo "Deriving CA.der and CA.pem from private.pem..."
+			openssl x509 -in /etc/squid-cert/private.pem \
+				-outform DER -out /etc/squid-cert/CA.der
+
+			openssl x509 -inform DER -in /etc/squid-cert/CA.der \
+				-out /etc/squid-cert/CA.pem
+		fi
 	fi
 	chmod 600 /etc/squid-cert/private.pem
-	chmod 644 /etc/squid-cert/CA.*
+	chmod 644 /etc/squid-cert/CA.der /etc/squid-cert/CA.pem
 	chown -R squid:squid /etc/squid-cert
 }
 
 check_config() {
+	# Docker creates a directory when the bind-mounted host file is missing.
+	if [ ! -f /etc/squid/nobump.txt ]; then
+		echo '/etc/squid/nobump.txt is missing or not a file — copy conf/nobump.txt from the release' >&2
+		exit 78
+	fi
 	# Squid 7 still parses the removed r3 bump modes, so reject them explicitly.
 	if ! squid -k parse -f /etc/squid/squid.conf ||
 	   grep -Eq '^[[:space:]]*ssl_bump[[:space:]]+(server-first|client-first)' /etc/squid/squid.conf; then
@@ -48,10 +63,9 @@ init_cert_db() {
 }
 
 init_cache() {
-	if [ ! -d /var/cache/squid/00 ]; then
-		echo "Creating cache folder..."
-		squid -z --foreground -f /etc/squid/squid.conf
-	fi
+	# Creates only the missing swap directories, so it is safe and fast on every start.
+	echo "Checking cache folder..."
+	squid -z --foreground -f /etc/squid/squid.conf
 }
 
 prepare_folders
@@ -60,4 +74,4 @@ check_config
 init_cert_db
 init_cache
 echo "Starting squid..."
-exec squid -N -f /etc/squid/squid.conf
+exec squid -N -d 1 -f /etc/squid/squid.conf

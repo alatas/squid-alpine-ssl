@@ -2,7 +2,7 @@ name: release
 
 on:
   push:
-    tags: ['r*']
+    tags: ['r[0-9]*']
 
 permissions:
   contents: write
@@ -15,11 +15,26 @@ env:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: Smoke test
         run: sh tests/smoke.sh
+
+      - name: Build release zip
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          out="$RUNNER_TEMP/deploy"
+          mkdir -p "$out/cache" "$out/cert" "$out/conf" "$out/log"
+          cp docker-compose.yml "$out/"
+          sed -i "s#squid-alpine-ssl:latest#squid-alpine-ssl:$TAG#g" "$out/docker-compose.yml"
+          cp conf/squid.conf conf/nobump.txt "$out/conf/"
+          cp cache/.placeholder "$out/cache/"
+          cp cert/.placeholder "$out/cert/"
+          cp log/.placeholder "$out/log/"
+          (cd "$out" && zip -r "$GITHUB_WORKSPACE/squid-alpine-ssl-$TAG-docker.zip" .)
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
@@ -52,20 +67,6 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-
-      - name: Build release zip
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          out="$RUNNER_TEMP/deploy"
-          mkdir -p "$out/cache" "$out/cert" "$out/conf" "$out/log"
-          cp docker-compose.yml "$out/"
-          sed -i "s/latest/$TAG/g" "$out/docker-compose.yml"
-          cp conf/squid.conf conf/nobump.txt "$out/conf/"
-          cp cache/.placeholder "$out/cache/"
-          cp cert/.placeholder "$out/cert/"
-          cp log/.placeholder "$out/log/"
-          (cd "$out" && zip -r "$GITHUB_WORKSPACE/squid-alpine-ssl-$TAG-docker.zip" .)
 
       - uses: softprops/action-gh-release@v2
         with:

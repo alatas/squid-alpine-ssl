@@ -14,7 +14,7 @@ The SSLBump feature is an optional feature in this image, and use this feature [
 curl -s https://api.github.com/repos/alatas/squid-alpine-ssl/releases/latest | grep "browser_download_url.*docker.zip" | head -1 | cut -d : -f 2,3 | cut -d '"' -f 2 | xargs curl -L -o release.zip ; unzip release.zip ; rm release.zip
 ```
 
-2. (Optional) Edit `docker-compose.yml` and `conf/squid.conf` files
+2. (Optional) Edit `docker-compose.yml`, `conf/squid.conf` and `conf/nobump.txt` files
 
 3. Download and run the Docker container
 
@@ -83,14 +83,14 @@ The sslbump port (4128) bumps every HTTPS site except the ones listed in `conf/n
 * A leading dot also matches all subdomains (`.example.com` matches `example.com` and `www.example.com`).
 * Lines starting with `#` are comments.
 
-The file is mounted read-only, so restart the container after editing it (`docker compose restart`).
+Squid reads this file at startup, so restart the container after editing it (`docker compose restart`).
 
 ## Upgrading from r3
 
 * Your `cert/` folder is reused as-is. The existing root certificate keeps working, so your clients don't need to trust a new one. The folder must stay writable, because the container fixes its ownership on start.
 * Replace your `conf/squid.conf` with the new one from the latest release, or port your changes by hand: `ssl_bump server-first` is replaced by `ssl_bump peek`, `splice` and `bump` rules. A `squid.conf` from r3 makes the container exit with code 78 and a message pointing to this section.
 * `conf/nobump.txt` is new, and the new `docker-compose.yml` mounts it. Copy it from the release too.
-* `log/` and `cache/` now map to the squid subfolders (`/var/log/squid` and `/var/cache/squid`). Take the volume lines from the new `docker-compose.yml`.
+* `log/` and `cache/` now map to the squid subfolders (`/var/log/squid` and `/var/cache/squid`). Take the volume lines from the new `docker-compose.yml`. The r3 data in `./cache/squid/` and `./log/squid/` is orphaned and can be deleted.
 
 ## Running the tests
 

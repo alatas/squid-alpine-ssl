@@ -12,7 +12,7 @@ FIXTURES=$ROOT/tests/fixtures
 # Keep Git Bash/MSYS from rewriting container paths such as /etc/squid-cert.
 export MSYS_NO_PATHCONV=1
 
-ALL_TESTS="http_plain https_tunnel https_bumped runs_as_squid key_permissions image_size restart_keeps_ca fast_stop foreign_owned_mounts custom_subject nobump_splices old_config_clear_error"
+ALL_TESTS="http_plain https_tunnel https_bumped runs_as_squid key_permissions image_size restart_keeps_ca fast_stop foreign_owned_mounts custom_subject nobump_splices old_config_clear_error restart_after_kill partial_cache_repaired cert_only_private_pem"
 
 # --- helpers ---------------------------------------------------------------
 
@@ -66,13 +66,13 @@ start_proxy() {
 # client_curl <curl args...>   (CA dir is mounted at /ca)
 client_curl() {
     docker run --rm --network "$NET" -v "$(host_path "$CA_DIR")":/ca:ro \
-        curlimages/curl "$@"
+        curlimages/curl --max-time 20 "$@"
 }
 
 # client_issuer <proxy_host:port> <host>
 client_issuer() {
     docker run --rm --network "$NET" --entrypoint sh alpine/openssl -c \
-        'openssl s_client -proxy "$1" -connect "$2:443" -servername "$2" </dev/null 2>/dev/null | openssl x509 -noout -issuer' \
+        'timeout 20 openssl s_client -proxy "$1" -connect "$2:443" -servername "$2" </dev/null 2>/dev/null | openssl x509 -noout -issuer' \
         sh "$1" "$2"
 }
 
@@ -119,7 +119,7 @@ t_foreign_owned_mounts(){ d=$(mktemp -d); chmod 755 "$d"; mkdir -p "$d/log" "$d/
                           client_curl -s -o /dev/null -x http://sq3:3128 http://example.com &&
                           docker exec sq3 test -s /var/log/squid/access.log; rc=$?
                           docker rm -f -v sq3 >/dev/null 2>&1
-                          docker run --rm -v "$hd:/d" alpine chown -R 0:0 /d; rm -rf "$d"; return $rc; }
+                          docker run --rm -v "$hd:/d" alpine chown -R "$(id -u):$(id -g)" /d; rm -rf "$d"; return $rc; }
 t_custom_subject()      { start_proxy sq4 -e CN=test.example -e O=Acme &&
                           docker exec sq4 openssl x509 -in /etc/squid-cert/CA.pem -noout -subject | grep -q "CN *= *test.example"; }
 
@@ -132,6 +132,26 @@ t_old_config_clear_error() {
                           while [ "$i" -lt 60 ] && [ "$(docker inspect -f '{{.State.Running}}' sq6)" = true ]; do sleep 1; i=$((i + 1)); done
                           [ "$(docker inspect -f '{{.State.ExitCode}}' sq6)" = 78 ] &&
                           docker logs sq6 2>&1 | grep -q "Upgrading from r3"; }
+
+t_restart_after_kill()  { start_proxy sq7 || return 1
+                          docker kill sq7 >/dev/null && docker start sq7 >/dev/null && wait_healthy sq7; }
+t_partial_cache_repaired() {
+                          cv=squid-smoke-$$-cache8
+                          docker volume create --label "$LABEL" "$cv" >/dev/null || return 1
+                          start_proxy sq8 -v "$cv":/var/cache/squid || return 1
+                          docker stop sq8 >/dev/null
+                          docker run --rm -v "$cv":/c alpine sh -c 'test -d /c/0F && rm -rf /c/0F && ! test -d /c/0F' || return 1
+                          docker start sq8 >/dev/null && wait_healthy sq8 &&
+                          docker exec sq8 test -d /var/cache/squid/0F; }
+t_cert_only_private_pem() {
+                          vol=squid-smoke-$$-sq9
+                          docker volume create --label "$LABEL" "$vol" >/dev/null || return 1
+                          docker run --rm --label "$LABEL" -v "$vol":/c --entrypoint sh alpine/openssl -c \
+                              'openssl req -x509 -new -newkey rsa:2048 -sha256 -days 30 -nodes -keyout /c/private.pem -out /c/private.pem -subj /CN=user.supplied -addext basicConstraints=critical,CA:TRUE >/dev/null 2>&1' || return 1
+                          start_proxy sq9 || return 1
+                          a=$(docker exec sq9 openssl x509 -in /etc/squid-cert/private.pem -noout -fingerprint -sha256)
+                          b=$(docker exec sq9 openssl x509 -in /etc/squid-cert/CA.pem -noout -fingerprint -sha256)
+                          [ -n "$a" ] && [ "$a" = "$b" ] && docker exec sq9 test -s /etc/squid-cert/CA.der; }
 
 # --- runner ----------------------------------------------------------------
 
