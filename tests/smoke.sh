@@ -1,0 +1,142 @@
+#!/bin/sh
+# Black-box smoke tests for the squid-alpine-ssl image.
+# Usage: sh tests/smoke.sh [test_name ...]     (names with or without the t_ prefix)
+# Env:   IMAGE=squid-alpine-ssl:test   SKIP_BUILD=1 to skip `docker build`
+# Exit:  0 all pass/skip, 1 any failure or build failure, 2 unknown test name.
+
+IMAGE=${IMAGE:-squid-alpine-ssl:test}
+NET=squid-smoke
+LABEL=squid-smoke-run=$$
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+FIXTURES=$ROOT/tests/fixtures
+# Keep Git Bash/MSYS from rewriting container paths such as /etc/squid-cert.
+export MSYS_NO_PATHCONV=1
+
+ALL_TESTS="http_plain https_tunnel https_bumped runs_as_squid key_permissions image_size"
+
+# --- helpers ---------------------------------------------------------------
+
+# host_path <path>: path form that `docker run -v` accepts on this host.
+host_path() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -m "$1"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+# skip <reason>: call from a test to report SKIP (return code 200).
+skip() {
+    printf '%s\n' "$*" > "$WORK/skip_reason"
+    return 200
+}
+
+cleanup() {
+    ids=$(docker ps -aq --filter "label=$LABEL" 2>/dev/null)
+    [ -n "$ids" ] && docker rm -f -v $ids >/dev/null 2>&1
+    docker network rm "$NET" >/dev/null 2>&1
+    vols=$(docker volume ls -q --filter "label=$LABEL" 2>/dev/null)
+    [ -n "$vols" ] && docker volume rm -f $vols >/dev/null 2>&1
+    [ -n "$WORK" ] && rm -rf "$WORK"
+}
+
+wait_healthy() {
+    i=0
+    while [ "$i" -lt 60 ]; do
+        st=$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)
+        [ "$st" = healthy ] && return 0
+        sleep 1
+        i=$((i + 1))
+    done
+    echo "container $1 never became healthy (last status: ${st:-none})" >&2
+    docker logs --tail 20 "$1" >&2 2>&1
+    return 1
+}
+
+# start_proxy <name> [extra docker run args...]
+start_proxy() {
+    name=$1; shift
+    vol=squid-smoke-$$-$name
+    docker volume create --label "$LABEL" "$vol" >/dev/null || return 1
+    docker run -d --name "$name" --network "$NET" --label "$LABEL" \
+        -v "$vol":/etc/squid-cert "$@" "$IMAGE" >/dev/null || return 1
+    wait_healthy "$name"
+}
+
+# client_curl <curl args...>   (CA dir is mounted at /ca)
+client_curl() {
+    docker run --rm --network "$NET" -v "$(host_path "$CA_DIR")":/ca:ro \
+        curlimages/curl "$@"
+}
+
+# client_issuer <proxy_host:port> <host>
+client_issuer() {
+    docker run --rm --network "$NET" --entrypoint sh alpine/openssl -c \
+        'openssl s_client -proxy "$1" -connect "$2:443" -servername "$2" </dev/null 2>/dev/null | openssl x509 -noout -issuer' \
+        sh "$1" "$2"
+}
+
+# fetch_ca <name> <dest_dir>
+fetch_ca() {
+    docker cp "$1:/etc/squid-cert/CA.pem" "$(host_path "$2")/CA.pem"
+}
+
+# --- tests -----------------------------------------------------------------
+
+t_http_plain()      { [ "$(client_curl -s -o /dev/null -w '%{http_code}' -x http://sq:3128 http://example.com)" = 200 ]; }
+t_https_tunnel()    { ! client_issuer sq:3128 example.com | grep -q "CN *= *squid.local"; }
+t_https_bumped()    { client_issuer sq:4128 example.com | grep -q "CN *= *squid.local" &&
+                      [ "$(client_curl --cacert /ca/CA.pem -s -o /dev/null -w '%{http_code}' -x http://sq:4128 https://example.com)" = 200 ]; }
+t_runs_as_squid()   { docker exec sq ps -o user,args | grep -E '^squid +\(squid-1\)' >/dev/null; }   # worker is not root
+t_key_permissions() { [ "$(docker exec sq stat -c %a /etc/squid-cert/private.pem)" = 600 ]; }
+t_image_size()      { [ "$(docker image inspect -f '{{.Size}}' "$IMAGE")" -lt 41943040 ]; }   # < 40 MiB
+
+# --- runner ----------------------------------------------------------------
+
+[ $# -eq 0 ] && set -- $ALL_TESTS
+TESTS=
+for t in "$@"; do
+    t=${t#t_}
+    case " $ALL_TESTS " in
+        *" $t "*) TESTS="$TESTS $t" ;;
+        *) echo "unknown test: $t (available: $ALL_TESTS)" >&2; exit 2 ;;
+    esac
+done
+
+WORK=$(mktemp -d) || exit 1
+CA_DIR=$WORK/ca
+mkdir -p "$CA_DIR"
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+if [ "${SKIP_BUILD:-0}" != 1 ]; then
+    echo "== docker build -t $IMAGE"
+    if ! docker build -t "$IMAGE" "$(host_path "$ROOT")"; then
+        echo "FAIL: docker build" >&2
+        exit 1
+    fi
+fi
+
+docker network rm "$NET" >/dev/null 2>&1
+docker network create "$NET" >/dev/null || { echo "FAIL: cannot create network $NET" >&2; exit 1; }
+
+echo "== starting default proxy (sq)"
+if ! start_proxy sq || ! fetch_ca sq "$CA_DIR"; then
+    echo "FAIL: default proxy setup" >&2
+    exit 1
+fi
+
+pass=0; fail=0; skipped=0
+for t in $TESTS; do
+    rm -f "$WORK/skip_reason"
+    ( "t_$t" )
+    rc=$?
+    case $rc in
+        0)   echo "PASS $t"; pass=$((pass + 1)) ;;
+        200) echo "SKIP $t: $(cat "$WORK/skip_reason" 2>/dev/null)"; skipped=$((skipped + 1)) ;;
+        *)   echo "FAIL $t"; fail=$((fail + 1)) ;;
+    esac
+done
+
+echo "== $pass passed, $fail failed, $skipped skipped"
+[ "$fail" -eq 0 ]
