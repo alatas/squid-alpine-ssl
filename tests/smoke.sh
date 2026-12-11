@@ -12,7 +12,7 @@ FIXTURES=$ROOT/tests/fixtures
 # Keep Git Bash/MSYS from rewriting container paths such as /etc/squid-cert.
 export MSYS_NO_PATHCONV=1
 
-ALL_TESTS="http_plain https_tunnel https_bumped runs_as_squid key_permissions image_size"
+ALL_TESTS="http_plain https_tunnel https_bumped runs_as_squid key_permissions image_size restart_keeps_ca fast_stop foreign_owned_mounts custom_subject"
 
 # --- helpers ---------------------------------------------------------------
 
@@ -95,9 +95,33 @@ t_http_plain()      { [ "$(client_curl -s -o /dev/null -w '%{http_code}' -x http
 t_https_tunnel()    { issuer_not_squid sq:3128 example.com; }
 t_https_bumped()    { client_issuer sq:4128 example.com | grep -q "CN *= *squid.local" &&
                       [ "$(client_curl --cacert /ca/CA.pem -s -o /dev/null -w '%{http_code}' -x http://sq:4128 https://example.com)" = 200 ]; }
-t_runs_as_squid()   { docker exec sq ps -o user,args | grep -E '^squid +\(squid-1\)' >/dev/null; }   # worker is not root
+t_runs_as_squid()   { p=$(docker exec sq ps -o user,pid,args)   # squid -N is PID 1 and runs as squid, nothing squid-related as root
+                      printf '%s\n' "$p" | grep -E '^squid +1 +squid -N' >/dev/null &&
+                      ! printf '%s\n' "$p" | grep -E '^root .*squid' >/dev/null; }
 t_key_permissions() { [ "$(docker exec sq stat -c %a /etc/squid-cert/private.pem)" = 600 ]; }
 t_image_size()      { [ "$(docker image inspect -f '{{.Size}}' "$IMAGE")" -lt 41943040 ]; }   # < 40 MiB
+
+t_restart_keeps_ca()    { a=$(docker exec sq openssl x509 -in /etc/squid-cert/CA.pem -noout -fingerprint -sha256)
+                          docker restart sq >/dev/null && wait_healthy sq
+                          b=$(docker exec sq openssl x509 -in /etc/squid-cert/CA.pem -noout -fingerprint -sha256)
+                          [ -n "$a" ] && [ "$a" = "$b" ]; }
+t_fast_stop()           { start_proxy sq2 || return 1
+                          s=$(date +%s); docker stop sq2 >/dev/null; [ $(( $(date +%s) - s )) -lt 10 ]; }
+t_foreign_owned_mounts(){ d=$(mktemp -d); chmod 755 "$d"; mkdir -p "$d/log" "$d/cache"
+                          hd=$(host_path "$d")
+                          docker run --rm -v "$hd:/d" alpine chown -R 4242:4242 /d
+                          uid=$(docker run --rm -v "$hd:/d" alpine stat -c %u /d/log)
+                          if [ "$uid" != 4242 ]; then
+                              rm -rf "$d"
+                              skip "bind-mount ownership cannot be emulated on this host (uid seen: $uid)"; return $?
+                          fi
+                          start_proxy sq3 -v "$hd/log:/var/log/squid" -v "$hd/cache:/var/cache/squid" &&
+                          client_curl -s -o /dev/null -x http://sq3:3128 http://example.com &&
+                          docker exec sq3 test -s /var/log/squid/access.log; rc=$?
+                          docker rm -f -v sq3 >/dev/null 2>&1
+                          docker run --rm -v "$hd:/d" alpine chown -R 0:0 /d; rm -rf "$d"; return $rc; }
+t_custom_subject()      { start_proxy sq4 -e CN=test.example -e O=Acme &&
+                          docker exec sq4 openssl x509 -in /etc/squid-cert/CA.pem -noout -subject | grep -q "CN *= *test.example"; }
 
 # --- runner ----------------------------------------------------------------
 

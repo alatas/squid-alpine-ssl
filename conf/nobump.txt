@@ -1,0 +1,4 @@
+# Domains that are tunnelled instead of bumped (TLS passes through untouched).
+# One domain per line; a leading dot also matches all subdomains.
+# Lines starting with # are comments.
+.invalid

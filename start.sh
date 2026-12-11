@@ -1,34 +1,22 @@
 #!/bin/sh
 
-set -e
-
-CHOWN=$(/usr/bin/which chown)
-SQUID=$(/usr/bin/which squid)
+set -eu
 
 prepare_folders() {
 	echo "Preparing folders..."
-	mkdir -p /etc/squid-cert/
-	mkdir -p /var/cache/squid/
-	mkdir -p /var/log/squid/
-	"$CHOWN" -R squid:squid /etc/squid-cert/
-	"$CHOWN" -R squid:squid /var/cache/squid/
-	"$CHOWN" -R squid:squid /var/log/squid/
-}
-
-initialize_cache() {
-	echo "Creating cache folder..."
-	"$SQUID" -z
-
-	sleep 5
+	mkdir -p /etc/squid-cert /var/cache/squid /var/log/squid /var/lib/squid /run/squid
+	chown -R squid:squid /etc/squid-cert /var/cache/squid /var/log/squid /var/lib/squid /run/squid
 }
 
 create_cert() {
 	if [ ! -f /etc/squid-cert/private.pem ]; then
 		echo "Creating certificate..."
-		openssl req -new -newkey rsa:2048 -sha256 -days 3650 -nodes -x509 \
-			-extensions v3_ca -keyout /etc/squid-cert/private.pem \
+		openssl req -x509 -new -newkey rsa:2048 -sha256 -days 3650 -nodes \
+			-keyout /etc/squid-cert/private.pem \
 			-out /etc/squid-cert/private.pem \
-			-subj "/CN=$CN/O=$O/OU=$OU/C=$C" -utf8 -nameopt multiline,utf8
+			-subj "/CN=$CN/O=$O/OU=$OU/C=$C" \
+			-addext basicConstraints=critical,CA:TRUE \
+			-addext keyUsage=critical,keyCertSign,cRLSign
 
 		openssl x509 -in /etc/squid-cert/private.pem \
 			-outform DER -out /etc/squid-cert/CA.der
@@ -38,22 +26,36 @@ create_cert() {
 	else
 		echo "Certificate found..."
 	fi
+	chmod 600 /etc/squid-cert/private.pem
+	chmod 644 /etc/squid-cert/CA.*
+	chown -R squid:squid /etc/squid-cert
 }
 
-clear_certs_db() {
+check_config() {
+	if ! squid -k parse -f /etc/squid/squid.conf; then
+		echo 'squid.conf failed validation. If this is a squid.conf from r3 or earlier, see "Upgrading from r3" in README.md.' >&2
+		exit 78
+	fi
+}
+
+init_cert_db() {
 	echo "Clearing generated certificate db..."
-	rm -rfv /var/lib/ssl_db/
-	/usr/lib/squid/ssl_crtd -c -s /var/lib/ssl_db
-	"$CHOWN" -R squid.squid /var/lib/ssl_db
+	rm -rf /var/lib/squid/ssl_db
+	/usr/lib/squid/security_file_certgen -c -s /var/lib/squid/ssl_db -M 4MB
+	chown -R squid:squid /var/lib/squid/ssl_db
 }
 
-run() {
-	echo "Starting squid..."
-	prepare_folders
-	create_cert
-	clear_certs_db
-	initialize_cache
-	exec "$SQUID" -NYCd 1 -f /etc/squid/squid.conf
+init_cache() {
+	if [ ! -d /var/cache/squid/00 ]; then
+		echo "Creating cache folder..."
+		squid -z --foreground -f /etc/squid/squid.conf
+	fi
 }
 
-run
+prepare_folders
+create_cert
+check_config
+init_cert_db
+init_cache
+echo "Starting squid..."
+exec squid -N -f /etc/squid/squid.conf
