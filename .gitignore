@@ -1,5 +1,7 @@
-cache/squid
-log/squid
-cert/*.der
-cert/*.pem
+log/*
+!log/.placeholder
+cache/*
+!cache/.placeholder
+cert/*
+!cert/.placeholder
 .DS_Store
