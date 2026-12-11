@@ -1,4 +1,3 @@
-version: "3"
 services:
   squid-alpine-ssl:
     image: alatas/squid-alpine-ssl:latest
@@ -11,8 +10,10 @@ services:
       - "3128:3128"
       - "4128:4128"
     volumes:
-      - ./log:/var/log/
-      - ./conf/squid.conf:/etc/squid/squid.conf
-      - ./cache:/var/cache
+      - ./log:/var/log/squid
+      - ./cache:/var/cache/squid
       - ./cert:/etc/squid-cert
-    restart: always
+      - ./conf/squid.conf:/etc/squid/squid.conf:ro
+      - ./conf/nobump.txt:/etc/squid/nobump.txt:ro
+    restart: unless-stopped
+    stop_grace_period: 10s

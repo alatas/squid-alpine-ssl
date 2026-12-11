@@ -1,5 +1,8 @@
-cache/squid
-log/squid
-cert/*.der
-cert/*.pem
+.superpowers/
+.git/
+docs/
+tests/
+log/
+cache/
+cert/
 .DS_Store
