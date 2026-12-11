@@ -2,7 +2,7 @@ name: release
 
 on:
   push:
-    tags: ['r[0-9]*']
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
 
 permissions:
   contents: write
@@ -29,7 +29,8 @@ jobs:
           out="$RUNNER_TEMP/deploy"
           mkdir -p "$out/cache" "$out/cert" "$out/conf" "$out/log"
           cp docker-compose.yml "$out/"
-          sed -i "s#squid-alpine-ssl:latest#squid-alpine-ssl:$TAG#g" "$out/docker-compose.yml"
+          # Image tags drop the leading "v" (git tag v4.0.0 -> image 4.0.0).
+          sed -i "s#squid-alpine-ssl:latest#squid-alpine-ssl:${TAG#v}#g" "$out/docker-compose.yml"
           cp conf/squid.conf conf/nobump.txt "$out/conf/"
           cp cache/.placeholder "$out/cache/"
           cp cert/.placeholder "$out/cert/"
@@ -56,9 +57,14 @@ jobs:
           images: |
             ${{ env.DOCKERHUB_IMAGE }}
             ${{ env.GHCR_IMAGE }}
+          # v4.0.0 -> 4.0.0, 4.0, 4, r4 (the pre-semver release name) and latest.
+          # A pre-release such as v4.1.0-rc.1 gets only its exact version tag.
           tags: |
-            type=ref,event=tag
-            type=raw,value=latest
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=semver,pattern=r{{major}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - uses: docker/build-push-action@v6
         with:

@@ -26,6 +26,19 @@ docker compose up
 
 Upgrading from r3? See [Upgrading from r3](#upgrading-from-r3).
 
+## Versions and Tags
+
+Releases follow [semantic versioning](https://semver.org/) from 4.0.0 on. Before that, releases were named r1 to r3, and 4.0.0 continues that count. Each release is published with these image tags:
+
+| Tag | Moves with |
+|---|---|
+| `4.0.0` | never; this exact release |
+| `4.0` | the newest 4.0.x patch release |
+| `4` and `r4` | the newest 4.x release |
+| `latest` | the newest release |
+
+Pin `4` (or `r4`) to get fixes without breaking changes. A new major version (5.0.0) is used when an upgrade needs you to change your config or folders.
+
 ## What is Squid?
 
 [Squid](https://www.squid-cache.org/) is a proxy for the Web supporting HTTP, HTTPS, FTP, and more. It reduces bandwidth and improves response times by caching and reusing frequently-requested web pages. Squid has extensive access controls and makes a great server accelerator. It runs on most available operating systems, including Windows and is licensed under the GNU GPL.
@@ -95,3 +108,9 @@ Squid reads this file at startup, so restart the container after editing it (`do
 ## Running the tests
 
 `sh tests/smoke.sh` builds the image and runs the smoke tests. It needs Docker and an internet connection.
+
+## License
+
+The files in this repository are licensed under the [MIT License](LICENSE).
+
+The Docker image also contains third-party software installed from Alpine Linux packages, each under its own license: Squid (GPL-2.0-or-later), BusyBox (GPL-2.0), OpenSSL (Apache-2.0), musl (MIT) and others. Their source code is available from the [Alpine Linux package repositories](https://pkgs.alpinelinux.org/). `conf/squid.conf` is based on Squid's sample configuration.
