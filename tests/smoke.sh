@@ -12,7 +12,7 @@ FIXTURES=$ROOT/tests/fixtures
 # Keep Git Bash/MSYS from rewriting container paths such as /etc/squid-cert.
 export MSYS_NO_PATHCONV=1
 
-ALL_TESTS="http_plain https_tunnel https_bumped runs_as_squid key_permissions image_size restart_keeps_ca fast_stop foreign_owned_mounts custom_subject nobump_splices old_config_clear_error restart_after_kill partial_cache_repaired cert_only_private_pem"
+ALL_TESTS="http_plain https_tunnel https_bumped runs_as_squid key_permissions image_size restart_keeps_ca fast_stop foreign_owned_mounts custom_subject nobump_splices old_config_clear_error restart_after_kill partial_cache_repaired cert_only_private_pem intermediate_fetching deny_to_localhost no_version_string"
 
 # --- helpers ---------------------------------------------------------------
 
@@ -152,6 +152,15 @@ t_cert_only_private_pem() {
                           a=$(docker exec sq9 openssl x509 -in /etc/squid-cert/private.pem -noout -fingerprint -sha256)
                           b=$(docker exec sq9 openssl x509 -in /etc/squid-cert/CA.pem -noout -fingerprint -sha256)
                           [ -n "$a" ] && [ "$a" = "$b" ] && docker exec sq9 test -s /etc/squid-cert/CA.der; }
+
+# Server sends an incomplete chain; squid must fetch the missing intermediate itself (from PR #10).
+t_intermediate_fetching() { [ "$(client_curl --cacert /ca/CA.pem -s -o /dev/null -w '%{http_code}' -x http://sq:4128 https://incomplete-chain.badssl.com/)" = 200 ]; }
+# Clients must not reach services on the proxy host via the proxy: 403, not 503 "connection refused" (from PR #5).
+t_deny_to_localhost()   { [ "$(client_curl -s -o /dev/null -w '%{http_code}' -x http://sq:3128 http://127.0.0.1:8080/)" = 403 ]; }
+# Error pages and headers must not reveal the squid version (from PR #5).
+t_no_version_string()   { out=$(client_curl -s -i -x http://sq:3128 http://127.0.0.1:8080/) || return 1
+                          case $out in HTTP/*) ;; *) return 1 ;; esac
+                          ! printf '%s\n' "$out" | grep -qi 'squid/[0-9]'; }
 
 # --- runner ----------------------------------------------------------------
 
