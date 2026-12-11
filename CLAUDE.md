@@ -14,6 +14,8 @@ Squid web proxy on Alpine Linux, shipped as a Docker image (`alatas/squid-alpine
 - `tests/smoke.sh` + `tests/fixtures/`: black-box Docker tests.
 - `.github/workflows/ci.yml`: smoke tests plus an amd64/arm64 build on every push to master and every PR.
 - `.github/workflows/release.yml`: runs on semver tags `vX.Y.Z`.
+- `.github/workflows/dockerhub-description.yml`: copies `README.md` to the Docker Hub overview on each `vX.Y.Z` tag, or when run by hand. It needs a Docker Hub token with Read, Write, Delete; if the token lacks that, only this job fails.
+- `master` is protected by rulesets: no force push or deletion for anyone, and the `smoke` and `multiarch-build` checks must pass (admins can bypass). Changes go through PRs.
 - `LICENSE`: MIT for this repo's files. The image's packages (Squid GPL-2.0+, etc.) keep their own licenses, as the README's License section says.
 
 ## Commands
