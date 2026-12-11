@@ -32,7 +32,9 @@ create_cert() {
 }
 
 check_config() {
-	if ! squid -k parse -f /etc/squid/squid.conf; then
+	# Squid 7 still parses the removed r3 bump modes, so reject them explicitly.
+	if ! squid -k parse -f /etc/squid/squid.conf ||
+	   grep -Eq '^[[:space:]]*ssl_bump[[:space:]]+(server-first|client-first)' /etc/squid/squid.conf; then
 		echo 'squid.conf failed validation. If this is a squid.conf from r3 or earlier, see "Upgrading from r3" in README.md.' >&2
 		exit 78
 	fi

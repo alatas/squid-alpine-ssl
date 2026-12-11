@@ -12,7 +12,7 @@ FIXTURES=$ROOT/tests/fixtures
 # Keep Git Bash/MSYS from rewriting container paths such as /etc/squid-cert.
 export MSYS_NO_PATHCONV=1
 
-ALL_TESTS="http_plain https_tunnel https_bumped runs_as_squid key_permissions image_size restart_keeps_ca fast_stop foreign_owned_mounts custom_subject"
+ALL_TESTS="http_plain https_tunnel https_bumped runs_as_squid key_permissions image_size restart_keeps_ca fast_stop foreign_owned_mounts custom_subject nobump_splices old_config_clear_error"
 
 # --- helpers ---------------------------------------------------------------
 
@@ -122,6 +122,16 @@ t_foreign_owned_mounts(){ d=$(mktemp -d); chmod 755 "$d"; mkdir -p "$d/log" "$d/
                           docker run --rm -v "$hd:/d" alpine chown -R 0:0 /d; rm -rf "$d"; return $rc; }
 t_custom_subject()      { start_proxy sq4 -e CN=test.example -e O=Acme &&
                           docker exec sq4 openssl x509 -in /etc/squid-cert/CA.pem -noout -subject | grep -q "CN *= *test.example"; }
+
+t_nobump_splices()      { start_proxy sq5 -v "$(host_path "$FIXTURES")/nobump-test.txt:/etc/squid/nobump.txt:ro" &&
+                          issuer_not_squid sq5:4128 example.com; }
+t_old_config_clear_error() {
+                          docker run -d --name sq6 --network "$NET" --label "$LABEL" \
+                              -v "$(host_path "$FIXTURES")/squid-r3.conf:/etc/squid/squid.conf:ro" "$IMAGE" >/dev/null || return 1
+                          i=0
+                          while [ "$i" -lt 60 ] && [ "$(docker inspect -f '{{.State.Running}}' sq6)" = true ]; do sleep 1; i=$((i + 1)); done
+                          [ "$(docker inspect -f '{{.State.ExitCode}}' sq6)" = 78 ] &&
+                          docker logs sq6 2>&1 | grep -q "Upgrading from r3"; }
 
 # --- runner ----------------------------------------------------------------
 
